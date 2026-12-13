@@ -1,4 +1,7 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import type { ReactNode } from 'react';
+import type { StationInfo } from './types/gis';
+import { ApiError, createLayer, getLayers, getStations, importLayer, removeLayer, removeFeature, saveFeatures } from './api';
 import type {
   BaseLayerId,
   CustomLayer,
@@ -14,10 +17,7 @@ import { LayerImporter } from "./components/LayerImporter";
 import { DrawingForm } from "./components/DrawingForm";
 import "./index.css";
 
-const createLayerId = () =>
-  `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-
-function App() {
+function App({ projectId, sessionControls, onSessionLost }: { projectId: number; sessionControls: ReactNode; onSessionLost: () => void }) {
   const [baseLayerActive, setBaseLayerActive] = useState<
     Record<BaseLayerId, boolean>
   >({
@@ -37,28 +37,38 @@ function App() {
   const [layerImporterOpen, setLayerImporterOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
-  const handleDrawCreated = useCallback(
-    (feature: GisFeature, layerId: string, _layerName: string) => {
-      setCustomLayers((prev) =>
-        prev.map((l) =>
-          l.id === layerId
-            ? { ...l, visible: true, features: [...l.features, feature] }
-            : l
-        )
-      );
-      setSelectedFeature({
-        properties: feature.properties,
-        geometryType: feature.geometry.type,
-      });
-      setDrawingMeta((prev) => ({
-        ...prev,
-        featureName: "",
-        featureFields: "",
-      }));
-      setFormError(null);
-    },
-    []
-  );
+  const [stations, setStations] = useState<StationInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const writeLock = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    Promise.all([getLayers(projectId), getStations(projectId)]).then(([layers, rows]) => {
+      if (mounted.current) { setCustomLayers(layers); setStations(rows); }
+    }).catch(e => { if (mounted.current) setFormError(e.message); })
+      .finally(() => { if (mounted.current) setLoading(false); });
+    return () => { mounted.current = false; };
+  }, [projectId]);
+  const fail = useCallback((e: unknown) => {
+    if (!mounted.current) return;
+    if (e instanceof ApiError && e.status === 401) onSessionLost();
+    else setFormError(e instanceof Error ? e.message : 'ذخیره ناموفق بود.');
+  }, [onSessionLost]);
+  const handleDrawCreated = useCallback(async (feature: GisFeature, layerId: string) => {
+    if (writeLock.current) { setFormError('ابتدا منتظر پایان ذخیره بمانید.'); return; }
+    const layer = customLayers.find(l => l.id === layerId);
+    if (!layer) return;
+    writeLock.current = true; setBusy(true); setFormError(null);
+    try {
+      const [saved] = await saveFeatures(layer, [feature]);
+      if (!mounted.current) return;
+      setCustomLayers(rows => rows.map(l => l.id === layerId ? { ...l, visible: true, features: [...l.features, saved] } : l));
+      setSelectedFeature({properties:saved.properties,geometryType:saved.geometry.type});
+      setDrawingMeta(prev => ({...prev, featureName:'',featureFields:'',stationId:undefined}));
+    } catch (e) { fail(e); }
+    finally { writeLock.current = false; if (mounted.current) setBusy(false); }
+  }, [customLayers, fail]);
 
   const handleToggleBase = (id: BaseLayerId) => {
     setBaseLayerActive((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -73,79 +83,59 @@ function App() {
     );
   };
 
-  const handleRemoveCustom = (id: string) => {
-    setCustomLayers((prev) => prev.filter((l) => l.id !== id));
-    if (drawingMeta.targetLayerId === id) {
-      setDrawingMeta((prev) => ({ ...prev, targetLayerId: "" }));
-    }
+  const handleRemoveCustom = async (id: string) => {
+    if (writeLock.current || !window.confirm('لایه و عارضه‌های آن حذف شوند؟ اطلاعات ایستگاه حذف نمی‌شود.')) return;
+    writeLock.current = true; setBusy(true);
+    try {
+      await removeLayer(id);
+      if (!mounted.current) return;
+      setCustomLayers(rows => rows.filter(l => l.id !== id));
+      setSelectedFeature(null);
+      setDrawingMeta(prev => prev.targetLayerId === id ? {...prev,targetLayerId:'',stationId:undefined} : prev);
+    } catch (e) { fail(e); }
+    finally { writeLock.current = false; if (mounted.current) setBusy(false); }
   };
 
-  const handleCreateLayer = (name: string, color: string) => {
-    if (customLayers.some((l) => l.name === name)) {
-      setFormError("لایه با این نام از قبل وجود دارد.");
-      return;
-    }
-    const id = createLayerId();
-    setCustomLayers((prev) => [
-      ...prev,
-      { id, name, color, visible: true, features: [] },
-    ]);
-    setDrawingMeta((prev) => ({ ...prev, targetLayerId: id }));
-    setFormError(null);
-    setLayerCreatorOpen(false);
+  const handleCreateLayer = async (name: string, color: string, kind: 'general' | 'station') => {
+    if (writeLock.current) return;
+    writeLock.current = true; setBusy(true); setFormError(null);
+    try {
+      const saved = await createLayer(projectId, {name,color,kind});
+      if (!mounted.current) return;
+      const id = String(saved.id);
+      setCustomLayers(rows => [...rows,{...saved,id,visible:true,features:[]}]);
+      setDrawingMeta(prev => ({...prev,targetLayerId:id,stationId:undefined}));
+      setLayerCreatorOpen(false);
+    } catch (e) { fail(e); }
+    finally { writeLock.current = false; if (mounted.current) setBusy(false); }
   };
 
-  const handleImportLayer = useCallback(
-    (payload: {
-      name: string;
-      color: string;
-      features: GisFeature[];
-      skippedRowCount: number;
-      sourceFileName: string;
-    }) => {
-      const { name, color, features } = payload;
-
-      if (customLayers.some((layer) => layer.name === name)) {
-        return {
-          ok: false,
-          message: "لایه با این نام از قبل وجود دارد.",
-        };
+  const handleImportLayer = async (payload: { name:string; color:string; features:GisFeature[] }) => {
+    if (writeLock.current) return {ok:false,message:'ابتدا منتظر پایان ذخیره بمانید.'};
+    if (payload.features.length > 500) return {ok:false,message:'حداکثر ۵۰۰ عارضه در هر فایل مجاز است.'};
+    writeLock.current = true; setBusy(true);
+    try {
+      await importLayer(projectId, payload);
+      const layers = await getLayers(projectId);
+      if (mounted.current) { setCustomLayers(layers); setLayerImporterOpen(false); setFormError(null); }
+      return {ok:true};
+    } catch (e) { fail(e); return {ok:false,message:e instanceof Error ? e.message : 'ورود لایه ناموفق بود.'}; }
+    finally { writeLock.current = false; if (mounted.current) setBusy(false); }
+  };
+  const handleRemoveFeature = async () => {
+    const feature = selectedFeature;
+    if (!feature || feature.properties.layer !== 'custom' || writeLock.current ||
+      !window.confirm('این عارضه از نقشه حذف شود؟ ایستگاه حذف نمی‌شود.')) return;
+    writeLock.current = true; setBusy(true);
+    try {
+      await removeFeature(feature.properties.id);
+      if (mounted.current) {
+        setCustomLayers(rows => rows.map(l => ({...l,features:l.features.filter(f => f.properties.id !== feature.properties.id)})));
+        setSelectedFeature(null);
       }
-
-      const id = createLayerId();
-      const importedFeatures = features.map((feature, index) => ({
-        ...feature,
-        properties: {
-          ...feature.properties,
-          id: feature.properties.id || `custom-feature-${Date.now()}-${index}`,
-          custom_layer_id: id,
-          custom_layer_name: name,
-        },
-      }));
-
-      setCustomLayers((prev) => [
-        ...prev,
-        {
-          id,
-          name,
-          color,
-          visible: true,
-          features: importedFeatures,
-        },
-      ]);
-      setDrawingMeta((prev) => ({
-        ...prev,
-        targetLayerId: id,
-        featureName: "",
-        featureFields: "",
-      }));
-      setFormError(null);
-      setLayerImporterOpen(false);
-
-      return { ok: true };
-    },
-    [customLayers]
-  );
+    } catch (e) { fail(e); }
+    finally { writeLock.current = false; if (mounted.current) setBusy(false); }
+  };
 
   return (
     <div dir="rtl" className="flex h-screen w-screen overflow-hidden bg-nord-bg">
@@ -167,6 +157,7 @@ function App() {
           onOpenImport={() => setLayerImporterOpen(true)}
         />
         <DrawingForm
+          stations={stations}
           meta={drawingMeta}
           onChange={setDrawingMeta}
           customLayers={customLayers}
@@ -174,6 +165,9 @@ function App() {
         />
         {selectedFeature && (
           <FeatureInfo
+            key={selectedFeature.properties.id}
+            onDelete={selectedFeature.properties.layer === 'custom' ? handleRemoveFeature : undefined}
+            busy={busy}
             feature={selectedFeature}
             onClose={() => setSelectedFeature(null)}
           />
@@ -222,6 +216,7 @@ function App() {
 
           {/* actions */}
           <div className="flex items-center gap-2">
+            {sessionControls}
             {/* coordinates badge */}
             <div
               className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg
@@ -271,6 +266,7 @@ function App() {
 
         {/* Map */}
         <div className="flex-1 relative overflow-hidden">
+          {(loading || busy) && <div role="status" className="absolute top-2 left-2 z-[1000] rounded bg-nord-sidebar p-2 text-sm text-nord-text">{loading ? 'در حال دریافت نقشه...' : 'در حال ذخیره...'}</div>}
           <MapView
             baseLayerActive={baseLayerActive}
             customLayers={customLayers}
@@ -284,6 +280,9 @@ function App() {
 
       {/* ── Layer Creator Modal — uses Portal, rendered outside this DOM tree ── */}
       <LayerCreator
+        key={String(layerCreatorOpen)}
+        busy={busy}
+        error={formError}
         open={layerCreatorOpen}
         onClose={() => setLayerCreatorOpen(false)}
         onCreate={handleCreateLayer}

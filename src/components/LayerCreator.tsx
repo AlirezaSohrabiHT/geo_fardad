@@ -1,40 +1,34 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { CUSTOM_LAYER_PALETTE } from "../constants/layers";
 
 interface Props {
   open: boolean;
   onClose: () => void;
-  onCreate: (name: string, color: string) => void;
+  onCreate: (name: string, color: string, kind: 'general' | 'station') => void;
+  busy?: boolean;
+  error?: string | null;
 }
 
 const palette = CUSTOM_LAYER_PALETTE;
 
-export function LayerCreator({ open, onClose, onCreate }: Props) {
+export function LayerCreator({ open, onClose, onCreate, busy, error }: Props) {
+  const [kind, setKind] = useState<'general' | 'station'>('general');
   const [name, setName] = useState("");
   const [color, setColor] = useState(palette[0]);
   const [shake, setShake] = useState(false);
 
-  // reset on open
-  useEffect(() => {
-    if (open) {
-      setName("");
-      setColor(palette[0]);
-      setShake(false);
-    }
-  }, [open]);
 
   if (!open) return null;
 
   const handleCreate = () => {
+    if (busy) return;
     if (!name.trim()) {
       setShake(true);
       setTimeout(() => setShake(false), 500);
       return;
     }
-    onCreate(name.trim(), color);
-    setName("");
-    setColor(palette[0]);
+    onCreate(name.trim(), color, kind);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -122,6 +116,12 @@ export function LayerCreator({ open, onClose, onCreate }: Props) {
           />
         </div>
 
+        <label className="flex flex-col gap-2 text-xs text-nord-dim">نوع لایه
+          <select aria-label="نوع لایه" value={kind} onChange={e => setKind(e.target.value as 'general' | 'station')}>
+            <option value="general">عمومی</option><option value="station">ایستگاه</option>
+          </select>
+        </label>
+        {error && <p role="alert" className="text-sm text-nord-red">{error}</p>}
         {/* color picker */}
         <div className="flex flex-col gap-2">
           <label className="text-xs text-nord-dim">رنگ لایه</label>
@@ -167,6 +167,7 @@ export function LayerCreator({ open, onClose, onCreate }: Props) {
         <div className="flex gap-2.5 mt-1">
           <button
             onClick={handleCreate}
+            disabled={busy}
             className="flex-1 py-2.5 rounded-xl text-sm font-medium bg-nord-frost4 text-white
                        hover:bg-nord-frost3 active:scale-[0.98] transition-all duration-150
                        shadow-sm hover:shadow-md cursor-pointer"

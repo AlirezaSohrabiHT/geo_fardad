@@ -32,7 +32,7 @@ interface Props {
   open: boolean;
   existingLayerNames: string[];
   onClose: () => void;
-  onImport: (payload: ImportPayload) => { ok: boolean; message?: string };
+  onImport: (payload: ImportPayload) => Promise<{ ok: boolean; message?: string }>;
 }
 
 type GeometryKind = Exclude<ImportGeometryKind, "unknown">;
@@ -168,7 +168,7 @@ export function LayerImporter({
     applySheet(workbook, sheetName);
   };
 
-  const handleImport = () => {
+  const handleImport = async () => {
     const normalizedName = layerName.trim();
 
     if (!normalizedName) {
@@ -253,13 +253,15 @@ export function LayerImporter({
       return;
     }
 
-    const response = onImport({
+    setBusy(true);
+    const response = await onImport({
       name: normalizedName,
       color,
       features: result.features,
       skippedRowCount: result.skippedRowCount,
       sourceFileName: fileName,
     });
+    setBusy(false);
 
     if (!response.ok) {
       setError(response.message || "ورود لایه انجام نشد.");

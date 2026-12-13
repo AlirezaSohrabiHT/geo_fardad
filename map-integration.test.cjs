@@ -1,0 +1,38 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+for (const ext of ['.ts', '.tsx']) require.extensions[ext] = (module, filename) => {
+  const source = fs.readFileSync(filename, 'utf8').replace(/import\.meta\.env\.VITE_BACK_END_URL/g, "''").replace(/import\.meta\.env\.VITE_FARDAD_URL/g, "'http://localhost:5173'");
+  module._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }, fileName: filename }).outputText, filename);
+};
+const store = new Map([['geo_token', 'isolated']]);
+global.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k,v) => store.set(k,v), removeItem: k => store.delete(k) };
+let last;
+global.fetch = async (url, options) => { last = {url,...options}; return {ok:true,status:200,json:async()=>({token:'isolated'})}; };
+(async()=> {
+  const api = require('./src/api.ts');
+  await api.mapLogin('09120000001','Exact!۱۲abc');
+  assert.equal(JSON.parse(last.body).password,'Exact!۱۲abc');
+  assert.ok(last.url.endsWith('/api/accounts/map-login/'));
+  await api.getProjects();
+  assert.equal(last.headers.Authorization,'Token isolated');
+  await api.createLayer(2,{name:'Stations',kind:'station',color:'#123456'});
+  assert.equal(last.method,'POST');
+  const layer={id:3,name:'Stations',color:'#123456',kind:'station'};
+  const feature=api.toFeature({id:4,name:'Shape',station:5,station_info:{id:5,name:'Real station',code:'NABC'},geometry:{type:'Point',coordinates:[59,36]},custom_fields:{}},layer);
+  assert.equal(feature.properties.name_local,'Real station');
+  assert.equal(feature.properties.station_id,5);
+  assert.equal(feature.properties.custom_layer_id,'3');
+  const { tooltipText }=require('./src/utils/station.ts');
+  assert.ok(tooltipText(feature.properties).includes('NABC'));
+  global.fetch = async()=>({ok:false,status:403,json:async()=>({detail:'Map disabled'})});
+  await assert.rejects(api.getProjects(), /Map disabled/);
+  assert.equal(store.get('geo_token'),'isolated');
+  global.fetch = async()=>{ throw new Error('offline'); };
+  await assert.rejects(api.getProjects(), /اتصال/);
+  assert.equal(store.get('geo_token'),'isolated');
+  global.fetch = async()=>({ok:false,status:401,json:async()=>({detail:'Rejected'})});
+  await assert.rejects(api.getProjects(), /Rejected/);
+  assert.equal(store.has('geo_token'),false);
+  console.log('PASS: shared login, exact password, auth, layer payload, station mapping, tooltip, rejected/network token handling');
+})().catch(e=>{console.error(e);process.exitCode=1;});

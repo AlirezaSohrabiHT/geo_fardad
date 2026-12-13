@@ -1,3 +1,8 @@
+export interface StationInfo {
+  id: number; name: string; code: string; voltage_kv: number; region: string;
+  project_id: number; project_name: string;
+}
+
 export type BaseLayerId = "city" | "state";
 export type LayerId = BaseLayerId | "custom";
 
@@ -28,6 +33,8 @@ export type GisGeometry =
   | LineGeometry;
 
 export type FeatureProperties = {
+  station_id?: number;
+  station_info?: StationInfo;
   id: string;
   name_local: string;
   layer: LayerId;
@@ -58,6 +65,7 @@ export type SelectedFeature = {
 } | null;
 
 export type CustomLayer = {
+  kind: 'general' | 'station';
   id: string;
   name: string;
   color: string;
@@ -66,6 +74,7 @@ export type CustomLayer = {
 };
 
 export type DrawingMeta = {
+  stationId?: number;
   targetLayerId: string;
   featureName: string;
   featureFields: string;

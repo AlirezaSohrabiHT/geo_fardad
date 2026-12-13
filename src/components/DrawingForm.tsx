@@ -1,13 +1,15 @@
-import type { CustomLayer, DrawingMeta } from "../types/gis";
+import type { CustomLayer, DrawingMeta, StationInfo } from "../types/gis";
 
 interface Props {
   meta: DrawingMeta;
   onChange: (meta: DrawingMeta) => void;
   customLayers: CustomLayer[];
   error: string | null;
+  stations: StationInfo[];
 }
 
-export function DrawingForm({ meta, onChange, customLayers, error }: Props) {
+export function DrawingForm({ meta, onChange, customLayers, error, stations }: Props) {
+  const stationLayer = customLayers.find(l => l.id === meta.targetLayerId)?.kind === 'station';
   const update = (patch: Partial<DrawingMeta>) =>
     onChange({ ...meta, ...patch });
 
@@ -46,7 +48,7 @@ export function DrawingForm({ meta, onChange, customLayers, error }: Props) {
         <label className="text-xs text-nord-dim">لایه مقصد</label>
         <select
           value={meta.targetLayerId}
-          onChange={(e) => update({ targetLayerId: e.target.value })}
+          onChange={(e) => update({ targetLayerId: e.target.value, stationId: undefined })}
           className="text-sm"
         >
           <option value="">انتخاب لایه مقصد...</option>
@@ -58,6 +60,16 @@ export function DrawingForm({ meta, onChange, customLayers, error }: Props) {
         </select>
       </div>
 
+      {stationLayer && <label className="flex flex-col gap-2 text-xs text-nord-dim">ایستگاه
+        <select aria-label="ایستگاه" value={meta.stationId ?? ''} onChange={e => {
+          const station = stations.find(s => s.id === Number(e.target.value));
+          update({stationId:station?.id,featureName:station?.name ?? ''});
+        }}>
+          <option value="">انتخاب ایستگاه پروژه...</option>
+          {stations.filter(s => !customLayers.some(l => l.features.some(f => f.properties.station_id === s.id))).map(s =>
+            <option key={s.id} value={s.id}>{s.name} — {s.code}</option>)}
+        </select>
+      </label>}
       {/* feature name */}
       <div className="flex flex-col gap-1.5">
         <label className="text-xs text-nord-dim">نام عارضه</label>

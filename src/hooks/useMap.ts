@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-// @ts-ignore
+
 import L from 'leaflet'
 import 'leaflet-draw'
 import type {
@@ -17,6 +17,7 @@ import {
   DRAW_CREATED_EVENT,
 } from '../constants/map'
 import { normalizeLineCoordinates, normalizePolygonCoordinates, parseFieldLines } from '../utils/geometry'
+import { tooltipText } from '../utils/station'
 
 export type UseMapParams = {
   baseLayerActive: Record<BaseLayerId, boolean>
@@ -77,7 +78,7 @@ export function useMap({
         polyline: {},
         rectangle: false,
         circle: false,
-        marker: false,
+        marker: {},
         circlemarker: false,
       },
       edit: { featureGroup: drawGroup, edit: false, remove: false },
@@ -105,12 +106,17 @@ export function useMap({
 
       const target = snapshot.find((l) => l.id === meta.targetLayerId)
       if (!target) { onDrawErrorRef.current('لایه مقصد یافت نشد.'); drawGroup.clearLayers(); return }
+      if (target.kind === 'station' && !meta.stationId) {
+        onDrawErrorRef.current('ابتدا ایستگاه را انتخاب کنید.'); return
+      }
 
       const geo = created.toGeoJSON().geometry
       if (!geo?.type) { onDrawErrorRef.current('هندسه معتبر نیست.'); drawGroup.clearLayers(); return }
 
       let geometry: GisGeometry | null = null
-      if (geo.type === 'Polygon') {
+      if (geo.type === 'Point') {
+        geometry = { type: 'Point', coordinates: (geo as GeoJSON.Point).coordinates as [number, number] }
+      } else if (geo.type === 'Polygon') {
         const c = normalizePolygonCoordinates((geo as GeoJSON.Polygon).coordinates)
         if (c) geometry = { type: 'Polygon', coordinates: c }
       } else if (geo.type === 'LineString') {
@@ -135,6 +141,7 @@ export function useMap({
           custom_layer_id: target.id,
           custom_layer_name: target.name,
           custom_fields: fields,
+          station_id: target.kind === 'station' ? meta.stationId : undefined,
         },
         geometry,
       }
@@ -177,7 +184,12 @@ export function useMap({
           onEachFeature: (feature, lyr) => {
             const props = feature.properties as GisFeature['properties']
             const geoType = feature.geometry.type as GisGeometry['type']
-            lyr.bindPopup(`<strong>${props.name_local}</strong>`)
+            const content = document.createElement('div')
+            content.textContent = tooltipText(props)
+            content.style.whiteSpace = 'pre-line'
+            content.dir = 'rtl'
+            lyr.bindPopup(content)
+            lyr.bindTooltip(() => content.cloneNode(true) as HTMLElement)
             lyr.on('click', () =>
               onSelectRef.current({ properties: props, geometryType: geoType }),
             )
@@ -240,7 +252,12 @@ export function useMap({
         onEachFeature: (feature, lyr) => {
           const props = feature.properties as GisFeature['properties']
           const geoType = feature.geometry.type as GisGeometry['type']
-          lyr.bindPopup(`<strong>${props.name_local}</strong>`)
+          const content = document.createElement('div')
+            content.textContent = tooltipText(props)
+            content.style.whiteSpace = 'pre-line'
+            content.dir = 'rtl'
+            lyr.bindPopup(content)
+            lyr.bindTooltip(() => content.cloneNode(true) as HTMLElement)
           lyr.on('click', () =>
             onSelectRef.current({ properties: props, geometryType: geoType }),
           )

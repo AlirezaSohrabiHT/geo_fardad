@@ -1,9 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import App from './App.tsx'
-// @ts-ignore
-import L from 'leaflet';
+import App from './components/MapSession'
+
 
 
 import 'leaflet/dist/leaflet.css';
